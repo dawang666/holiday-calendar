@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日历</title>
+<style>
+  :root{
+    --cell-work:#f0f0f0;      /* 周一至周五：正常工作（灰） */
+    --cell-weekend:#FFF6D9;   /* 周六、周日：休息 */
+    --cell-sel:#D6E6FB;       /* 工作日：已选中（占用年假） */
+    --d-off:#1c7a3d;
+    --d-shift:#b3261e;
+    --fest:#c62828;           /* 节日 */
+    --ink:#2b2b2b;
+    --muted:#888;
+    --line:#e6e6e6;
+    --bg:#f5f5f7;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:24px 20px 60px;
+    background:var(--bg); color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB","Source Han Sans SC",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1500px;margin:0 auto}
+
+  /* ---------- 页头 ---------- */
+  .page-head{
+    /* 始终吸附在视口顶部 */
+    position:sticky;top:0;z-index:20;
+    background:#fff;border-radius:14px;padding:20px 26px;margin-bottom:18px;
+    box-shadow:0 1px 3px rgba(0,0,0,.06);
+  }
+  /* 剩余（可编辑） */
+  .leave{display:flex;align-items:center;justify-content:flex-end;font-size:13.5px;color:#444}
+  .leave label{margin-right:8px}
+  /* 长按日期后显示的「距今 xx 天」 */
+  .since{margin-right:auto;font-size:13.5px;font-weight:600;color:#1d4ed8;white-space:nowrap;opacity:0;transition:opacity .15s}
+  .since.on{opacity:1}
+  .leave input{
+    width:54px;padding:3px 6px;font:inherit;font-size:13px;text-align:center;
+    border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);
+    margin:0 8px 0 0;
+  }
+  .leave input:focus{outline:2px solid #c9d8f0;outline-offset:1px}
+  /* 重置（按钮由脚本生成，只读预览下不出现） */
+  .reset{padding:2px 10px;font:inherit;font-size:12.5px;color:#666;background:#f7f7f8;border:1px solid var(--line);border-radius:5px;cursor:pointer}
+  .reset{margin-right:10px}
+  .reset:active{background:#ececec}
+
+  .badge{
+    display:inline-block;min-width:20px;padding:1px 5px;border-radius:5px;
+    font-size:11px;line-height:16px;font-weight:700;text-align:center;font-style:normal;
+  }
+  .b-offday{background:#fff;color:var(--d-off);border:1px solid var(--d-off)}
+  .b-shiftday{background:#fff;color:var(--d-shift);border:1px solid var(--d-shift)}
+
+  /* ---------- 月视图 ---------- */
+  .year{display:block;max-width:1500px;margin:0 auto}
+  /* 一个年份一个组：组与组之间分行，不会出现「不同年份挤在同一行」
+     用 auto-fill 保留空轨道：2026 年只有 12 月一张卡，它与 2027 年的卡片同宽、同左边线 */
+  .yr-group{display:grid;grid-template-columns:repeat(auto-fill,minmax(390px,1fr));gap:18px;margin-bottom:18px}
+  .yr-group:last-child{margin-bottom:0}
+  .month{min-width:0;background:#fff;border-radius:12px;padding:12px 12px 8px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  .month-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px;padding:0 2px}
+  .month-head h2{margin:0;font-size:18px}
+  .month-head .tag{font-size:11.5px;color:var(--muted)}
+  .week-head{display:flex}
+  .week-head span{flex:0 0 14.2857%;min-width:0;overflow:hidden;text-align:center;font-size:12px;color:var(--muted);padding:4px 0 6px}
+  .week-head span.we{color:#c08a8a}
+  .grid{display:block}
+  .row{display:flex}
+  .cell{
+    /* min-width:0 + overflow:hidden —— 否则格子不肯窄于 nowrap 文字（农历/节日），整行会被撑出屏幕出现横向滚动 */
+    flex:0 0 14.2857%;min-width:0;overflow:hidden;
+    position:relative;min-height:62px;border-top:1px solid var(--line);
+    padding:4px 2px 3px;text-align:center;background:var(--cell-work);
+    /* 长按查看距今天数时不要选中文字 / 弹出选择菜单 */
+    -webkit-user-select:none;user-select:none;
+  }
+  .cell.blank{background:#fafafa}
+  .cell.we{background:var(--cell-weekend)}
+  .cell.sel{background:var(--cell-sel)}
+  /* 今天之前的日期：不可点选，文字变淡 */
+  .cell.past .d,.cell.past .lunar,.cell.past .fest{opacity:.35}
+  /* 今天：整格描蓝边，日期数字变蓝 */
+  .cell.today{box-shadow:inset 0 0 0 2px #2f6fed}
+  .cell.today .d{color:#1d4ed8}
+  .cell .top{display:flex;align-items:center;justify-content:center;height:20px}
+  .cell .d{font-size:16px;font-weight:600;line-height:20px}
+  .cell .lunar{font-size:11px;color:var(--muted);line-height:15px;white-space:nowrap;overflow:hidden}
+  .cell .fest{font-size:11.5px;line-height:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cell .fest.f{color:var(--fest)}
+  .cell .badge{position:absolute;top:1px;right:1px;min-width:0;padding:0 2px;font-size:9px;line-height:12px;border-radius:3px;letter-spacing:0;font-weight:700}
+
+  /* ---------- 手机竖屏 ---------- */
+  @media (max-width:520px){
+    body{padding:12px 8px 40px}
+    .page-head{padding:12px 14px;margin-bottom:12px;border-radius:10px}
+    .since{font-size:12.5px}
+    .yr-group{grid-template-columns:1fr;gap:12px;margin-bottom:12px}
+    .month{padding:8px 6px 6px;border-radius:10px}
+    .month-head{margin-bottom:6px;padding:0}
+    .month-head h2{font-size:16px}
+    .week-head span{font-size:11px;padding:3px 0 4px}
+    .cell{min-height:54px;padding:3px 1px 2px}
+    .cell .top{height:19px}
+    .cell .d{font-size:15px;line-height:19px}
+    .cell .lunar{font-size:10px;line-height:14px}
+    .cell .fest{font-size:10.5px;line-height:14px}
+    /* 窄格放不下右上角角标，改为跟在日期数字后面 */
+    .cell .badge{position:static;margin-left:3px}
+  }
+
+  /* 月历一行 1 个月时（图例每行 1 个） */
+  @media (max-width:852px){
+  }
+  /* 月历一行 3 个月时，图例也一行 3 个 */
+  @media (min-width:1250px){
+  }
+
+  /* ---------- 宽屏电脑 ---------- */
+  /* 1400px 起：容器放宽，仍一行 3 个月，格子宽裕，角标仍贴右上角 */
+  @media (min-width:1400px){
+    .wrap{max-width:none}
+    .page-head{max-width:2400px;margin:0 auto 18px}
+    .year{max-width:2400px;margin:0 auto}
+    .yr-group{grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:14px}
+    .month{padding:10px 8px 6px}
+    .month-head h2{font-size:16px}
+    .week-head span{font-size:10.5px;padding:3px 0 5px}
+    .cell{min-height:52px;padding:3px 0 2px}
+    .cell .top{height:18px}
+    .cell .d{font-size:15px;line-height:18px}
+    .cell .lunar{font-size:10px;line-height:13px}
+    .cell .fest{font-size:10px;line-height:13px}
+  }
+  /* 1600px 起：一行 6 个月，格子变窄，字号与角标同步缩小，角标改为跟在日期数字后面 */
+  @media (min-width:1600px){
+    .yr-group{grid-template-columns:repeat(6,1fr)}
+    .cell{min-height:44px}
+    .cell .top{height:16px}
+    .cell .d{font-size:13px;line-height:16px}
+    .cell .lunar{font-size:9px;line-height:12px}
+    .cell .fest{font-size:9px;line-height:12px}
+    .cell .badge{position:static;margin-left:1px;font-size:8px;line-height:11px;padding:0 1px;border-radius:2px}
+  }
+  /* 超宽屏：格子够宽，字号回到常规 */
+  @media (min-width:1900px){
+    .cell{min-height:56px}
+    .cell .top{height:20px}
+    .cell .d{font-size:16px;line-height:20px}
+    .cell .lunar{font-size:11px;line-height:15px}
+    .cell .fest{font-size:11px;line-height:15px}
+    .cell .badge{font-size:9px;line-height:12px;padding:0 2px;border-radius:3px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="page-head">
+    <div class="leave">
+      <span class="since" id="sinceInfo"></span>
+      <label for="leaveDays">剩余</label>
+      <input id="leaveDays" type="number" min="0" step="1" value="9">
+      <span>天</span>
+    </div>
+  </div>
+
+  <!-- 静态日历：即使脚本被禁用（如微信内置文件预览）也能完整显示 -->
+  <main class="year" id="year"><!--CAL:BEGIN-->
+    <div class="yr-group"><section class="month"><div class="month-head"><h2>11 月</h2><span class="tag">2026 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell we past" title="2026-11-1 廿三"><div class="top"><div class="d">1</div></div><div class="lunar">廿三</div></div></div><div class="row"><div class="cell past" title="2026-11-2 廿四"><div class="top"><div class="d">2</div></div><div class="lunar">廿四</div></div><div class="cell past" title="2026-11-3 廿五"><div class="top"><div class="d">3</div></div><div class="lunar">廿五</div></div><div class="cell past" title="2026-11-4 廿六"><div class="top"><div class="d">4</div></div><div class="lunar">廿六</div></div><div class="cell past" title="2026-11-5 廿七"><div class="top"><div class="d">5</div></div><div class="lunar">廿七</div></div><div class="cell past" title="2026-11-6 廿八"><div class="top"><div class="d">6</div></div><div class="lunar">廿八</div></div><div class="cell we past" title="2026-11-7 廿九"><div class="top"><div class="d">7</div></div><div class="lunar">廿九</div></div><div class="cell we past" title="2026-11-8 三十"><div class="top"><div class="d">8</div></div><div class="lunar">三十</div></div></div><div class="row"><div class="cell past" title="2026-11-9 十月"><div class="top"><div class="d">9</div></div><div class="lunar">十月</div></div><div class="cell past" title="2026-11-10 初二"><div class="top"><div class="d">10</div></div><div class="lunar">初二</div></div><div class="cell past" title="2026-11-11 初三"><div class="top"><div class="d">11</div></div><div class="lunar">初三</div></div><div class="cell past" title="2026-11-12 初四"><div class="top"><div class="d">12</div></div><div class="lunar">初四</div></div><div class="cell past" title="2026-11-13 初五"><div class="top"><div class="d">13</div></div><div class="lunar">初五</div></div><div class="cell we past" title="2026-11-14 初六"><div class="top"><div class="d">14</div></div><div class="lunar">初六</div></div><div class="cell we past" title="2026-11-15 初七"><div class="top"><div class="d">15</div></div><div class="lunar">初七</div></div></div><div class="row"><div class="cell past" title="2026-11-16 初八"><div class="top"><div class="d">16</div></div><div class="lunar">初八</div></div><div class="cell past" title="2026-11-17 初九"><div class="top"><div class="d">17</div></div><div class="lunar">初九</div></div><div class="cell past" title="2026-11-18 初十"><div class="top"><div class="d">18</div></div><div class="lunar">初十</div></div><div class="cell past" title="2026-11-19 十一"><div class="top"><div class="d">19</div></div><div class="lunar">十一</div></div><div class="cell past" title="2026-11-20 十二"><div class="top"><div class="d">20</div></div><div class="lunar">十二</div></div><div class="cell we past" title="2026-11-21 十三"><div class="top"><div class="d">21</div></div><div class="lunar">十三</div></div><div class="cell we past" title="2026-11-22 十四"><div class="top"><div class="d">22</div></div><div class="lunar">十四</div></div></div><div class="row"><div class="cell past" title="2026-11-23 十五"><div class="top"><div class="d">23</div></div><div class="lunar">十五</div></div><div class="cell past" title="2026-11-24 十六"><div class="top"><div class="d">24</div></div><div class="lunar">十六</div></div><div class="cell today" title="2026-11-25 十七"><div class="top"><div class="d">25</div></div><div class="lunar">十七</div></div><div class="cell" title="2026-11-26 十八"><div class="top"><div class="d">26</div></div><div class="lunar">十八</div></div><div class="cell" title="2026-11-27 十九"><div class="top"><div class="d">27</div></div><div class="lunar">十九</div></div><div class="cell we" title="2026-11-28 二十"><div class="top"><div class="d">28</div></div><div class="lunar">二十</div></div><div class="cell we" title="2026-11-29 廿一"><div class="top"><div class="d">29</div></div><div class="lunar">廿一</div></div></div><div class="row"><div class="cell" title="2026-11-30 廿二"><div class="top"><div class="d">30</div></div><div class="lunar">廿二</div></div></div></div></section><section class="month"><div class="month-head"><h2>12 月</h2><span class="tag">2026 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell" title="2026-12-1 廿三"><div class="top"><div class="d">1</div></div><div class="lunar">廿三</div></div><div class="cell" title="2026-12-2 廿四"><div class="top"><div class="d">2</div></div><div class="lunar">廿四</div></div><div class="cell" title="2026-12-3 廿五"><div class="top"><div class="d">3</div></div><div class="lunar">廿五</div></div><div class="cell" title="2026-12-4 廿六"><div class="top"><div class="d">4</div></div><div class="lunar">廿六</div></div><div class="cell we" title="2026-12-5 廿七"><div class="top"><div class="d">5</div></div><div class="lunar">廿七</div></div><div class="cell we" title="2026-12-6 廿八"><div class="top"><div class="d">6</div></div><div class="lunar">廿八</div></div></div><div class="row"><div class="cell" title="2026-12-7 廿九"><div class="top"><div class="d">7</div></div><div class="lunar">廿九</div></div><div class="cell" title="2026-12-8 三十"><div class="top"><div class="d">8</div></div><div class="lunar">三十</div></div><div class="cell" title="2026-12-9 十一月"><div class="top"><div class="d">9</div></div><div class="lunar">十一月</div></div><div class="cell" title="2026-12-10 初二"><div class="top"><div class="d">10</div></div><div class="lunar">初二</div></div><div class="cell" title="2026-12-11 初三"><div class="top"><div class="d">11</div></div><div class="lunar">初三</div></div><div class="cell we" title="2026-12-12 初四"><div class="top"><div class="d">12</div></div><div class="lunar">初四</div></div><div class="cell we" title="2026-12-13 初五"><div class="top"><div class="d">13</div></div><div class="lunar">初五</div></div></div><div class="row"><div class="cell" title="2026-12-14 初六"><div class="top"><div class="d">14</div></div><div class="lunar">初六</div></div><div class="cell" title="2026-12-15 初七"><div class="top"><div class="d">15</div></div><div class="lunar">初七</div></div><div class="cell" title="2026-12-16 初八"><div class="top"><div class="d">16</div></div><div class="lunar">初八</div></div><div class="cell" title="2026-12-17 初九"><div class="top"><div class="d">17</div></div><div class="lunar">初九</div></div><div class="cell" title="2026-12-18 初十"><div class="top"><div class="d">18</div></div><div class="lunar">初十</div></div><div class="cell we" title="2026-12-19 十一"><div class="top"><div class="d">19</div></div><div class="lunar">十一</div></div><div class="cell we" title="2026-12-20 十二"><div class="top"><div class="d">20</div></div><div class="lunar">十二</div></div></div><div class="row"><div class="cell" title="2026-12-21 十三"><div class="top"><div class="d">21</div></div><div class="lunar">十三</div></div><div class="cell" title="2026-12-22 十四"><div class="top"><div class="d">22</div></div><div class="lunar">十四</div></div><div class="cell" title="2026-12-23 十五"><div class="top"><div class="d">23</div></div><div class="lunar">十五</div></div><div class="cell" title="2026-12-24 十六"><div class="top"><div class="d">24</div></div><div class="lunar">十六</div></div><div class="cell" title="2026-12-25 十七"><div class="top"><div class="d">25</div></div><div class="lunar">十七</div></div><div class="cell we" title="2026-12-26 十八"><div class="top"><div class="d">26</div></div><div class="lunar">十八</div></div><div class="cell we" title="2026-12-27 十九"><div class="top"><div class="d">27</div></div><div class="lunar">十九</div></div></div><div class="row"><div class="cell" title="2026-12-28 二十"><div class="top"><div class="d">28</div></div><div class="lunar">二十</div></div><div class="cell" title="2026-12-29 廿一"><div class="top"><div class="d">29</div></div><div class="lunar">廿一</div></div><div class="cell" title="2026-12-30 廿二"><div class="top"><div class="d">30</div></div><div class="lunar">廿二</div></div><div class="cell" title="2026-12-31 廿三"><div class="top"><div class="d">31</div></div><div class="lunar">廿三</div></div></div></div></section></div><div class="yr-group"><section class="month"><div class="month-head"><h2>1 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell off" title="2027-1-1 廿四 元旦"><div class="top"><div class="d">1</div><i class="badge b-offday">休</i></div><div class="lunar">廿四</div><div class="fest f">元旦</div></div><div class="cell we off" title="2027-1-2 廿五"><div class="top"><div class="d">2</div><i class="badge b-offday">休</i></div><div class="lunar">廿五</div></div><div class="cell we off" title="2027-1-3 廿六"><div class="top"><div class="d">3</div><i class="badge b-offday">休</i></div><div class="lunar">廿六</div></div></div><div class="row"><div class="cell" title="2027-1-4 廿七"><div class="top"><div class="d">4</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-1-5 廿八"><div class="top"><div class="d">5</div></div><div class="lunar">廿八</div></div><div class="cell" title="2027-1-6 廿九"><div class="top"><div class="d">6</div></div><div class="lunar">廿九</div></div><div class="cell" title="2027-1-7 三十"><div class="top"><div class="d">7</div></div><div class="lunar">三十</div></div><div class="cell" title="2027-1-8 十二月"><div class="top"><div class="d">8</div></div><div class="lunar">十二月</div></div><div class="cell we" title="2027-1-9 初二"><div class="top"><div class="d">9</div></div><div class="lunar">初二</div></div><div class="cell we" title="2027-1-10 初三"><div class="top"><div class="d">10</div></div><div class="lunar">初三</div></div></div><div class="row"><div class="cell" title="2027-1-11 初四"><div class="top"><div class="d">11</div></div><div class="lunar">初四</div></div><div class="cell" title="2027-1-12 初五"><div class="top"><div class="d">12</div></div><div class="lunar">初五</div></div><div class="cell" title="2027-1-13 初六"><div class="top"><div class="d">13</div></div><div class="lunar">初六</div></div><div class="cell" title="2027-1-14 初七"><div class="top"><div class="d">14</div></div><div class="lunar">初七</div></div><div class="cell" title="2027-1-15 初八"><div class="top"><div class="d">15</div></div><div class="lunar">初八</div></div><div class="cell we" title="2027-1-16 初九"><div class="top"><div class="d">16</div></div><div class="lunar">初九</div></div><div class="cell we" title="2027-1-17 初十"><div class="top"><div class="d">17</div></div><div class="lunar">初十</div></div></div><div class="row"><div class="cell" title="2027-1-18 十一"><div class="top"><div class="d">18</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-1-19 十二"><div class="top"><div class="d">19</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-1-20 十三"><div class="top"><div class="d">20</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-1-21 十四"><div class="top"><div class="d">21</div></div><div class="lunar">十四</div></div><div class="cell" title="2027-1-22 十五"><div class="top"><div class="d">22</div></div><div class="lunar">十五</div></div><div class="cell we" title="2027-1-23 十六"><div class="top"><div class="d">23</div></div><div class="lunar">十六</div></div><div class="cell we" title="2027-1-24 十七"><div class="top"><div class="d">24</div></div><div class="lunar">十七</div></div></div><div class="row"><div class="cell" title="2027-1-25 十八"><div class="top"><div class="d">25</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-1-26 十九"><div class="top"><div class="d">26</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-1-27 二十"><div class="top"><div class="d">27</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-1-28 廿一"><div class="top"><div class="d">28</div></div><div class="lunar">廿一</div></div><div class="cell" title="2027-1-29 廿二"><div class="top"><div class="d">29</div></div><div class="lunar">廿二</div></div><div class="cell we" title="2027-1-30 廿三"><div class="top"><div class="d">30</div></div><div class="lunar">廿三</div></div><div class="cell we shift" title="2027-1-31 廿四"><div class="top"><div class="d">31</div><i class="badge b-shiftday">班</i></div><div class="lunar">廿四</div></div></div></div></section><section class="month"><div class="month-head"><h2>2 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell" title="2027-2-1 廿五"><div class="top"><div class="d">1</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-2-2 廿六"><div class="top"><div class="d">2</div></div><div class="lunar">廿六</div></div><div class="cell" title="2027-2-3 廿七"><div class="top"><div class="d">3</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-2-4 廿八"><div class="top"><div class="d">4</div></div><div class="lunar">廿八</div></div><div class="cell off" title="2027-2-5 廿九 除夕"><div class="top"><div class="d">5</div><i class="badge b-offday">休</i></div><div class="lunar">廿九</div><div class="fest f">除夕</div></div><div class="cell we off" title="2027-2-6 正月 春节"><div class="top"><div class="d">6</div><i class="badge b-offday">休</i></div><div class="lunar">正月</div><div class="fest f">春节</div></div><div class="cell we off" title="2027-2-7 初二"><div class="top"><div class="d">7</div><i class="badge b-offday">休</i></div><div class="lunar">初二</div></div></div><div class="row"><div class="cell off" title="2027-2-8 初三"><div class="top"><div class="d">8</div><i class="badge b-offday">休</i></div><div class="lunar">初三</div></div><div class="cell off" title="2027-2-9 初四"><div class="top"><div class="d">9</div><i class="badge b-offday">休</i></div><div class="lunar">初四</div></div><div class="cell off" title="2027-2-10 初五"><div class="top"><div class="d">10</div><i class="badge b-offday">休</i></div><div class="lunar">初五</div></div><div class="cell off" title="2027-2-11 初六"><div class="top"><div class="d">11</div><i class="badge b-offday">休</i></div><div class="lunar">初六</div></div><div class="cell off" title="2027-2-12 初七"><div class="top"><div class="d">12</div><i class="badge b-offday">休</i></div><div class="lunar">初七</div></div><div class="cell we off" title="2027-2-13 初八"><div class="top"><div class="d">13</div><i class="badge b-offday">休</i></div><div class="lunar">初八</div></div><div class="cell we shift" title="2027-2-14 初九"><div class="top"><div class="d">14</div><i class="badge b-shiftday">班</i></div><div class="lunar">初九</div></div></div><div class="row"><div class="cell" title="2027-2-15 初十"><div class="top"><div class="d">15</div></div><div class="lunar">初十</div></div><div class="cell" title="2027-2-16 十一"><div class="top"><div class="d">16</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-2-17 十二"><div class="top"><div class="d">17</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-2-18 十三"><div class="top"><div class="d">18</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-2-19 十四"><div class="top"><div class="d">19</div></div><div class="lunar">十四</div></div><div class="cell we" title="2027-2-20 十五"><div class="top"><div class="d">20</div></div><div class="lunar">十五</div></div><div class="cell we" title="2027-2-21 十六"><div class="top"><div class="d">21</div></div><div class="lunar">十六</div></div></div><div class="row"><div class="cell" title="2027-2-22 十七"><div class="top"><div class="d">22</div></div><div class="lunar">十七</div></div><div class="cell" title="2027-2-23 十八"><div class="top"><div class="d">23</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-2-24 十九"><div class="top"><div class="d">24</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-2-25 二十"><div class="top"><div class="d">25</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-2-26 廿一"><div class="top"><div class="d">26</div></div><div class="lunar">廿一</div></div><div class="cell we" title="2027-2-27 廿二"><div class="top"><div class="d">27</div></div><div class="lunar">廿二</div></div><div class="cell we" title="2027-2-28 廿三"><div class="top"><div class="d">28</div></div><div class="lunar">廿三</div></div></div></div></section><section class="month"><div class="month-head"><h2>3 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell" title="2027-3-1 廿四"><div class="top"><div class="d">1</div></div><div class="lunar">廿四</div></div><div class="cell" title="2027-3-2 廿五"><div class="top"><div class="d">2</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-3-3 廿六"><div class="top"><div class="d">3</div></div><div class="lunar">廿六</div></div><div class="cell" title="2027-3-4 廿七"><div class="top"><div class="d">4</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-3-5 廿八"><div class="top"><div class="d">5</div></div><div class="lunar">廿八</div></div><div class="cell we" title="2027-3-6 廿九"><div class="top"><div class="d">6</div></div><div class="lunar">廿九</div></div><div class="cell we" title="2027-3-7 三十"><div class="top"><div class="d">7</div></div><div class="lunar">三十</div></div></div><div class="row"><div class="cell" title="2027-3-8 二月"><div class="top"><div class="d">8</div></div><div class="lunar">二月</div></div><div class="cell" title="2027-3-9 初二"><div class="top"><div class="d">9</div></div><div class="lunar">初二</div></div><div class="cell" title="2027-3-10 初三"><div class="top"><div class="d">10</div></div><div class="lunar">初三</div></div><div class="cell" title="2027-3-11 初四"><div class="top"><div class="d">11</div></div><div class="lunar">初四</div></div><div class="cell" title="2027-3-12 初五"><div class="top"><div class="d">12</div></div><div class="lunar">初五</div></div><div class="cell we" title="2027-3-13 初六"><div class="top"><div class="d">13</div></div><div class="lunar">初六</div></div><div class="cell we" title="2027-3-14 初七"><div class="top"><div class="d">14</div></div><div class="lunar">初七</div></div></div><div class="row"><div class="cell" title="2027-3-15 初八"><div class="top"><div class="d">15</div></div><div class="lunar">初八</div></div><div class="cell" title="2027-3-16 初九"><div class="top"><div class="d">16</div></div><div class="lunar">初九</div></div><div class="cell" title="2027-3-17 初十"><div class="top"><div class="d">17</div></div><div class="lunar">初十</div></div><div class="cell" title="2027-3-18 十一"><div class="top"><div class="d">18</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-3-19 十二"><div class="top"><div class="d">19</div></div><div class="lunar">十二</div></div><div class="cell we" title="2027-3-20 十三"><div class="top"><div class="d">20</div></div><div class="lunar">十三</div></div><div class="cell we" title="2027-3-21 十四"><div class="top"><div class="d">21</div></div><div class="lunar">十四</div></div></div><div class="row"><div class="cell" title="2027-3-22 十五"><div class="top"><div class="d">22</div></div><div class="lunar">十五</div></div><div class="cell" title="2027-3-23 十六"><div class="top"><div class="d">23</div></div><div class="lunar">十六</div></div><div class="cell" title="2027-3-24 十七"><div class="top"><div class="d">24</div></div><div class="lunar">十七</div></div><div class="cell" title="2027-3-25 十八"><div class="top"><div class="d">25</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-3-26 十九"><div class="top"><div class="d">26</div></div><div class="lunar">十九</div></div><div class="cell we" title="2027-3-27 二十"><div class="top"><div class="d">27</div></div><div class="lunar">二十</div></div><div class="cell we" title="2027-3-28 廿一"><div class="top"><div class="d">28</div></div><div class="lunar">廿一</div></div></div><div class="row"><div class="cell" title="2027-3-29 廿二"><div class="top"><div class="d">29</div></div><div class="lunar">廿二</div></div><div class="cell" title="2027-3-30 廿三"><div class="top"><div class="d">30</div></div><div class="lunar">廿三</div></div><div class="cell" title="2027-3-31 廿四"><div class="top"><div class="d">31</div></div><div class="lunar">廿四</div></div></div></div></section><section class="month"><div class="month-head"><h2>4 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell" title="2027-4-1 廿五"><div class="top"><div class="d">1</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-4-2 廿六"><div class="top"><div class="d">2</div></div><div class="lunar">廿六</div></div><div class="cell we off" title="2027-4-3 廿七"><div class="top"><div class="d">3</div><i class="badge b-offday">休</i></div><div class="lunar">廿七</div></div><div class="cell we off" title="2027-4-4 廿八"><div class="top"><div class="d">4</div><i class="badge b-offday">休</i></div><div class="lunar">廿八</div></div></div><div class="row"><div class="cell off" title="2027-4-5 廿九 清明节"><div class="top"><div class="d">5</div><i class="badge b-offday">休</i></div><div class="lunar">廿九</div><div class="fest f">清明节</div></div><div class="cell" title="2027-4-6 三十"><div class="top"><div class="d">6</div></div><div class="lunar">三十</div></div><div class="cell" title="2027-4-7 三月"><div class="top"><div class="d">7</div></div><div class="lunar">三月</div></div><div class="cell" title="2027-4-8 初二"><div class="top"><div class="d">8</div></div><div class="lunar">初二</div></div><div class="cell" title="2027-4-9 初三"><div class="top"><div class="d">9</div></div><div class="lunar">初三</div></div><div class="cell we" title="2027-4-10 初四"><div class="top"><div class="d">10</div></div><div class="lunar">初四</div></div><div class="cell we" title="2027-4-11 初五"><div class="top"><div class="d">11</div></div><div class="lunar">初五</div></div></div><div class="row"><div class="cell" title="2027-4-12 初六"><div class="top"><div class="d">12</div></div><div class="lunar">初六</div></div><div class="cell" title="2027-4-13 初七"><div class="top"><div class="d">13</div></div><div class="lunar">初七</div></div><div class="cell" title="2027-4-14 初八"><div class="top"><div class="d">14</div></div><div class="lunar">初八</div></div><div class="cell" title="2027-4-15 初九"><div class="top"><div class="d">15</div></div><div class="lunar">初九</div></div><div class="cell" title="2027-4-16 初十"><div class="top"><div class="d">16</div></div><div class="lunar">初十</div></div><div class="cell we" title="2027-4-17 十一"><div class="top"><div class="d">17</div></div><div class="lunar">十一</div></div><div class="cell we" title="2027-4-18 十二"><div class="top"><div class="d">18</div></div><div class="lunar">十二</div></div></div><div class="row"><div class="cell" title="2027-4-19 十三"><div class="top"><div class="d">19</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-4-20 十四"><div class="top"><div class="d">20</div></div><div class="lunar">十四</div></div><div class="cell" title="2027-4-21 十五"><div class="top"><div class="d">21</div></div><div class="lunar">十五</div></div><div class="cell" title="2027-4-22 十六"><div class="top"><div class="d">22</div></div><div class="lunar">十六</div></div><div class="cell" title="2027-4-23 十七"><div class="top"><div class="d">23</div></div><div class="lunar">十七</div></div><div class="cell we" title="2027-4-24 十八"><div class="top"><div class="d">24</div></div><div class="lunar">十八</div></div><div class="cell we" title="2027-4-25 十九"><div class="top"><div class="d">25</div></div><div class="lunar">十九</div></div></div><div class="row"><div class="cell" title="2027-4-26 二十"><div class="top"><div class="d">26</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-4-27 廿一"><div class="top"><div class="d">27</div></div><div class="lunar">廿一</div></div><div class="cell" title="2027-4-28 廿二"><div class="top"><div class="d">28</div></div><div class="lunar">廿二</div></div><div class="cell" title="2027-4-29 廿三"><div class="top"><div class="d">29</div></div><div class="lunar">廿三</div></div><div class="cell" title="2027-4-30 廿四"><div class="top"><div class="d">30</div></div><div class="lunar">廿四</div></div></div></div></section><section class="month"><div class="month-head"><h2>5 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell we off" title="2027-5-1 廿五 劳动节"><div class="top"><div class="d">1</div><i class="badge b-offday">休</i></div><div class="lunar">廿五</div><div class="fest f">劳动节</div></div><div class="cell we off" title="2027-5-2 廿六"><div class="top"><div class="d">2</div><i class="badge b-offday">休</i></div><div class="lunar">廿六</div></div></div><div class="row"><div class="cell off" title="2027-5-3 廿七"><div class="top"><div class="d">3</div><i class="badge b-offday">休</i></div><div class="lunar">廿七</div></div><div class="cell off" title="2027-5-4 廿八"><div class="top"><div class="d">4</div><i class="badge b-offday">休</i></div><div class="lunar">廿八</div></div><div class="cell off" title="2027-5-5 廿九"><div class="top"><div class="d">5</div><i class="badge b-offday">休</i></div><div class="lunar">廿九</div></div><div class="cell" title="2027-5-6 四月"><div class="top"><div class="d">6</div></div><div class="lunar">四月</div></div><div class="cell" title="2027-5-7 初二"><div class="top"><div class="d">7</div></div><div class="lunar">初二</div></div><div class="cell we shift" title="2027-5-8 初三"><div class="top"><div class="d">8</div><i class="badge b-shiftday">班</i></div><div class="lunar">初三</div></div><div class="cell we" title="2027-5-9 初四"><div class="top"><div class="d">9</div></div><div class="lunar">初四</div></div></div><div class="row"><div class="cell" title="2027-5-10 初五"><div class="top"><div class="d">10</div></div><div class="lunar">初五</div></div><div class="cell" title="2027-5-11 初六"><div class="top"><div class="d">11</div></div><div class="lunar">初六</div></div><div class="cell" title="2027-5-12 初七"><div class="top"><div class="d">12</div></div><div class="lunar">初七</div></div><div class="cell" title="2027-5-13 初八"><div class="top"><div class="d">13</div></div><div class="lunar">初八</div></div><div class="cell" title="2027-5-14 初九"><div class="top"><div class="d">14</div></div><div class="lunar">初九</div></div><div class="cell we" title="2027-5-15 初十"><div class="top"><div class="d">15</div></div><div class="lunar">初十</div></div><div class="cell we" title="2027-5-16 十一"><div class="top"><div class="d">16</div></div><div class="lunar">十一</div></div></div><div class="row"><div class="cell" title="2027-5-17 十二"><div class="top"><div class="d">17</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-5-18 十三"><div class="top"><div class="d">18</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-5-19 十四"><div class="top"><div class="d">19</div></div><div class="lunar">十四</div></div><div class="cell" title="2027-5-20 十五"><div class="top"><div class="d">20</div></div><div class="lunar">十五</div></div><div class="cell" title="2027-5-21 十六"><div class="top"><div class="d">21</div></div><div class="lunar">十六</div></div><div class="cell we" title="2027-5-22 十七"><div class="top"><div class="d">22</div></div><div class="lunar">十七</div></div><div class="cell we" title="2027-5-23 十八"><div class="top"><div class="d">23</div></div><div class="lunar">十八</div></div></div><div class="row"><div class="cell" title="2027-5-24 十九"><div class="top"><div class="d">24</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-5-25 二十"><div class="top"><div class="d">25</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-5-26 廿一"><div class="top"><div class="d">26</div></div><div class="lunar">廿一</div></div><div class="cell" title="2027-5-27 廿二"><div class="top"><div class="d">27</div></div><div class="lunar">廿二</div></div><div class="cell" title="2027-5-28 廿三"><div class="top"><div class="d">28</div></div><div class="lunar">廿三</div></div><div class="cell we" title="2027-5-29 廿四"><div class="top"><div class="d">29</div></div><div class="lunar">廿四</div></div><div class="cell we" title="2027-5-30 廿五"><div class="top"><div class="d">30</div></div><div class="lunar">廿五</div></div></div><div class="row"><div class="cell" title="2027-5-31 廿六"><div class="top"><div class="d">31</div></div><div class="lunar">廿六</div></div></div></div></section><section class="month"><div class="month-head"><h2>6 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell" title="2027-6-1 廿七"><div class="top"><div class="d">1</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-6-2 廿八"><div class="top"><div class="d">2</div></div><div class="lunar">廿八</div></div><div class="cell" title="2027-6-3 廿九"><div class="top"><div class="d">3</div></div><div class="lunar">廿九</div></div><div class="cell" title="2027-6-4 三十"><div class="top"><div class="d">4</div></div><div class="lunar">三十</div></div><div class="cell we" title="2027-6-5 五月"><div class="top"><div class="d">5</div></div><div class="lunar">五月</div></div><div class="cell we" title="2027-6-6 初二"><div class="top"><div class="d">6</div></div><div class="lunar">初二</div></div></div><div class="row"><div class="cell" title="2027-6-7 初三"><div class="top"><div class="d">7</div></div><div class="lunar">初三</div></div><div class="cell" title="2027-6-8 初四"><div class="top"><div class="d">8</div></div><div class="lunar">初四</div></div><div class="cell off" title="2027-6-9 初五 端午节"><div class="top"><div class="d">9</div><i class="badge b-offday">休</i></div><div class="lunar">初五</div><div class="fest f">端午节</div></div><div class="cell" title="2027-6-10 初六"><div class="top"><div class="d">10</div></div><div class="lunar">初六</div></div><div class="cell" title="2027-6-11 初七"><div class="top"><div class="d">11</div></div><div class="lunar">初七</div></div><div class="cell we" title="2027-6-12 初八"><div class="top"><div class="d">12</div></div><div class="lunar">初八</div></div><div class="cell we" title="2027-6-13 初九"><div class="top"><div class="d">13</div></div><div class="lunar">初九</div></div></div><div class="row"><div class="cell" title="2027-6-14 初十"><div class="top"><div class="d">14</div></div><div class="lunar">初十</div></div><div class="cell" title="2027-6-15 十一"><div class="top"><div class="d">15</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-6-16 十二"><div class="top"><div class="d">16</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-6-17 十三"><div class="top"><div class="d">17</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-6-18 十四"><div class="top"><div class="d">18</div></div><div class="lunar">十四</div></div><div class="cell we" title="2027-6-19 十五"><div class="top"><div class="d">19</div></div><div class="lunar">十五</div></div><div class="cell we" title="2027-6-20 十六"><div class="top"><div class="d">20</div></div><div class="lunar">十六</div></div></div><div class="row"><div class="cell" title="2027-6-21 十七"><div class="top"><div class="d">21</div></div><div class="lunar">十七</div></div><div class="cell" title="2027-6-22 十八"><div class="top"><div class="d">22</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-6-23 十九"><div class="top"><div class="d">23</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-6-24 二十"><div class="top"><div class="d">24</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-6-25 廿一"><div class="top"><div class="d">25</div></div><div class="lunar">廿一</div></div><div class="cell we" title="2027-6-26 廿二"><div class="top"><div class="d">26</div></div><div class="lunar">廿二</div></div><div class="cell we" title="2027-6-27 廿三"><div class="top"><div class="d">27</div></div><div class="lunar">廿三</div></div></div><div class="row"><div class="cell" title="2027-6-28 廿四"><div class="top"><div class="d">28</div></div><div class="lunar">廿四</div></div><div class="cell" title="2027-6-29 廿五"><div class="top"><div class="d">29</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-6-30 廿六"><div class="top"><div class="d">30</div></div><div class="lunar">廿六</div></div></div></div></section><section class="month"><div class="month-head"><h2>7 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell" title="2027-7-1 廿七"><div class="top"><div class="d">1</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-7-2 廿八"><div class="top"><div class="d">2</div></div><div class="lunar">廿八</div></div><div class="cell we" title="2027-7-3 廿九"><div class="top"><div class="d">3</div></div><div class="lunar">廿九</div></div><div class="cell we" title="2027-7-4 六月"><div class="top"><div class="d">4</div></div><div class="lunar">六月</div></div></div><div class="row"><div class="cell" title="2027-7-5 初二"><div class="top"><div class="d">5</div></div><div class="lunar">初二</div></div><div class="cell" title="2027-7-6 初三"><div class="top"><div class="d">6</div></div><div class="lunar">初三</div></div><div class="cell" title="2027-7-7 初四"><div class="top"><div class="d">7</div></div><div class="lunar">初四</div></div><div class="cell" title="2027-7-8 初五"><div class="top"><div class="d">8</div></div><div class="lunar">初五</div></div><div class="cell" title="2027-7-9 初六"><div class="top"><div class="d">9</div></div><div class="lunar">初六</div></div><div class="cell we" title="2027-7-10 初七"><div class="top"><div class="d">10</div></div><div class="lunar">初七</div></div><div class="cell we" title="2027-7-11 初八"><div class="top"><div class="d">11</div></div><div class="lunar">初八</div></div></div><div class="row"><div class="cell" title="2027-7-12 初九"><div class="top"><div class="d">12</div></div><div class="lunar">初九</div></div><div class="cell" title="2027-7-13 初十"><div class="top"><div class="d">13</div></div><div class="lunar">初十</div></div><div class="cell" title="2027-7-14 十一"><div class="top"><div class="d">14</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-7-15 十二"><div class="top"><div class="d">15</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-7-16 十三"><div class="top"><div class="d">16</div></div><div class="lunar">十三</div></div><div class="cell we" title="2027-7-17 十四"><div class="top"><div class="d">17</div></div><div class="lunar">十四</div></div><div class="cell we" title="2027-7-18 十五"><div class="top"><div class="d">18</div></div><div class="lunar">十五</div></div></div><div class="row"><div class="cell" title="2027-7-19 十六"><div class="top"><div class="d">19</div></div><div class="lunar">十六</div></div><div class="cell" title="2027-7-20 十七"><div class="top"><div class="d">20</div></div><div class="lunar">十七</div></div><div class="cell" title="2027-7-21 十八"><div class="top"><div class="d">21</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-7-22 十九"><div class="top"><div class="d">22</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-7-23 二十"><div class="top"><div class="d">23</div></div><div class="lunar">二十</div></div><div class="cell we" title="2027-7-24 廿一"><div class="top"><div class="d">24</div></div><div class="lunar">廿一</div></div><div class="cell we" title="2027-7-25 廿二"><div class="top"><div class="d">25</div></div><div class="lunar">廿二</div></div></div><div class="row"><div class="cell" title="2027-7-26 廿三"><div class="top"><div class="d">26</div></div><div class="lunar">廿三</div></div><div class="cell" title="2027-7-27 廿四"><div class="top"><div class="d">27</div></div><div class="lunar">廿四</div></div><div class="cell" title="2027-7-28 廿五"><div class="top"><div class="d">28</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-7-29 廿六"><div class="top"><div class="d">29</div></div><div class="lunar">廿六</div></div><div class="cell" title="2027-7-30 廿七"><div class="top"><div class="d">30</div></div><div class="lunar">廿七</div></div><div class="cell we" title="2027-7-31 廿八"><div class="top"><div class="d">31</div></div><div class="lunar">廿八</div></div></div></div></section><section class="month"><div class="month-head"><h2>8 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell we" title="2027-8-1 廿九"><div class="top"><div class="d">1</div></div><div class="lunar">廿九</div></div></div><div class="row"><div class="cell" title="2027-8-2 七月"><div class="top"><div class="d">2</div></div><div class="lunar">七月</div></div><div class="cell" title="2027-8-3 初二"><div class="top"><div class="d">3</div></div><div class="lunar">初二</div></div><div class="cell" title="2027-8-4 初三"><div class="top"><div class="d">4</div></div><div class="lunar">初三</div></div><div class="cell" title="2027-8-5 初四"><div class="top"><div class="d">5</div></div><div class="lunar">初四</div></div><div class="cell" title="2027-8-6 初五"><div class="top"><div class="d">6</div></div><div class="lunar">初五</div></div><div class="cell we" title="2027-8-7 初六"><div class="top"><div class="d">7</div></div><div class="lunar">初六</div></div><div class="cell we" title="2027-8-8 初七"><div class="top"><div class="d">8</div></div><div class="lunar">初七</div></div></div><div class="row"><div class="cell" title="2027-8-9 初八"><div class="top"><div class="d">9</div></div><div class="lunar">初八</div></div><div class="cell" title="2027-8-10 初九"><div class="top"><div class="d">10</div></div><div class="lunar">初九</div></div><div class="cell" title="2027-8-11 初十"><div class="top"><div class="d">11</div></div><div class="lunar">初十</div></div><div class="cell" title="2027-8-12 十一"><div class="top"><div class="d">12</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-8-13 十二"><div class="top"><div class="d">13</div></div><div class="lunar">十二</div></div><div class="cell we" title="2027-8-14 十三"><div class="top"><div class="d">14</div></div><div class="lunar">十三</div></div><div class="cell we" title="2027-8-15 十四"><div class="top"><div class="d">15</div></div><div class="lunar">十四</div></div></div><div class="row"><div class="cell" title="2027-8-16 十五"><div class="top"><div class="d">16</div></div><div class="lunar">十五</div></div><div class="cell" title="2027-8-17 十六"><div class="top"><div class="d">17</div></div><div class="lunar">十六</div></div><div class="cell" title="2027-8-18 十七"><div class="top"><div class="d">18</div></div><div class="lunar">十七</div></div><div class="cell" title="2027-8-19 十八"><div class="top"><div class="d">19</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-8-20 十九"><div class="top"><div class="d">20</div></div><div class="lunar">十九</div></div><div class="cell we" title="2027-8-21 二十"><div class="top"><div class="d">21</div></div><div class="lunar">二十</div></div><div class="cell we" title="2027-8-22 廿一"><div class="top"><div class="d">22</div></div><div class="lunar">廿一</div></div></div><div class="row"><div class="cell" title="2027-8-23 廿二"><div class="top"><div class="d">23</div></div><div class="lunar">廿二</div></div><div class="cell" title="2027-8-24 廿三"><div class="top"><div class="d">24</div></div><div class="lunar">廿三</div></div><div class="cell" title="2027-8-25 廿四"><div class="top"><div class="d">25</div></div><div class="lunar">廿四</div></div><div class="cell" title="2027-8-26 廿五"><div class="top"><div class="d">26</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-8-27 廿六"><div class="top"><div class="d">27</div></div><div class="lunar">廿六</div></div><div class="cell we" title="2027-8-28 廿七"><div class="top"><div class="d">28</div></div><div class="lunar">廿七</div></div><div class="cell we" title="2027-8-29 廿八"><div class="top"><div class="d">29</div></div><div class="lunar">廿八</div></div></div><div class="row"><div class="cell" title="2027-8-30 廿九"><div class="top"><div class="d">30</div></div><div class="lunar">廿九</div></div><div class="cell" title="2027-8-31 三十"><div class="top"><div class="d">31</div></div><div class="lunar">三十</div></div></div></div></section><section class="month"><div class="month-head"><h2>9 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell" title="2027-9-1 八月"><div class="top"><div class="d">1</div></div><div class="lunar">八月</div></div><div class="cell" title="2027-9-2 初二"><div class="top"><div class="d">2</div></div><div class="lunar">初二</div></div><div class="cell" title="2027-9-3 初三"><div class="top"><div class="d">3</div></div><div class="lunar">初三</div></div><div class="cell we" title="2027-9-4 初四"><div class="top"><div class="d">4</div></div><div class="lunar">初四</div></div><div class="cell we" title="2027-9-5 初五"><div class="top"><div class="d">5</div></div><div class="lunar">初五</div></div></div><div class="row"><div class="cell" title="2027-9-6 初六"><div class="top"><div class="d">6</div></div><div class="lunar">初六</div></div><div class="cell" title="2027-9-7 初七"><div class="top"><div class="d">7</div></div><div class="lunar">初七</div></div><div class="cell" title="2027-9-8 初八"><div class="top"><div class="d">8</div></div><div class="lunar">初八</div></div><div class="cell" title="2027-9-9 初九"><div class="top"><div class="d">9</div></div><div class="lunar">初九</div></div><div class="cell" title="2027-9-10 初十"><div class="top"><div class="d">10</div></div><div class="lunar">初十</div></div><div class="cell we" title="2027-9-11 十一"><div class="top"><div class="d">11</div></div><div class="lunar">十一</div></div><div class="cell we" title="2027-9-12 十二"><div class="top"><div class="d">12</div></div><div class="lunar">十二</div></div></div><div class="row"><div class="cell" title="2027-9-13 十三"><div class="top"><div class="d">13</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-9-14 十四"><div class="top"><div class="d">14</div></div><div class="lunar">十四</div></div><div class="cell off" title="2027-9-15 十五 中秋节"><div class="top"><div class="d">15</div><i class="badge b-offday">休</i></div><div class="lunar">十五</div><div class="fest f">中秋节</div></div><div class="cell" title="2027-9-16 十六"><div class="top"><div class="d">16</div></div><div class="lunar">十六</div></div><div class="cell" title="2027-9-17 十七"><div class="top"><div class="d">17</div></div><div class="lunar">十七</div></div><div class="cell we" title="2027-9-18 十八"><div class="top"><div class="d">18</div></div><div class="lunar">十八</div></div><div class="cell we" title="2027-9-19 十九"><div class="top"><div class="d">19</div></div><div class="lunar">十九</div></div></div><div class="row"><div class="cell" title="2027-9-20 二十"><div class="top"><div class="d">20</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-9-21 廿一"><div class="top"><div class="d">21</div></div><div class="lunar">廿一</div></div><div class="cell" title="2027-9-22 廿二"><div class="top"><div class="d">22</div></div><div class="lunar">廿二</div></div><div class="cell" title="2027-9-23 廿三"><div class="top"><div class="d">23</div></div><div class="lunar">廿三</div></div><div class="cell" title="2027-9-24 廿四"><div class="top"><div class="d">24</div></div><div class="lunar">廿四</div></div><div class="cell we" title="2027-9-25 廿五"><div class="top"><div class="d">25</div></div><div class="lunar">廿五</div></div><div class="cell we shift" title="2027-9-26 廿六"><div class="top"><div class="d">26</div><i class="badge b-shiftday">班</i></div><div class="lunar">廿六</div></div></div><div class="row"><div class="cell" title="2027-9-27 廿七"><div class="top"><div class="d">27</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-9-28 廿八"><div class="top"><div class="d">28</div></div><div class="lunar">廿八</div></div><div class="cell" title="2027-9-29 廿九"><div class="top"><div class="d">29</div></div><div class="lunar">廿九</div></div><div class="cell" title="2027-9-30 九月"><div class="top"><div class="d">30</div></div><div class="lunar">九月</div></div></div></div></section><section class="month"><div class="month-head"><h2>10 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell blank"></div><div class="cell off" title="2027-10-1 初二 国庆节"><div class="top"><div class="d">1</div><i class="badge b-offday">休</i></div><div class="lunar">初二</div><div class="fest f">国庆节</div></div><div class="cell we off" title="2027-10-2 初三"><div class="top"><div class="d">2</div><i class="badge b-offday">休</i></div><div class="lunar">初三</div></div><div class="cell we off" title="2027-10-3 初四"><div class="top"><div class="d">3</div><i class="badge b-offday">休</i></div><div class="lunar">初四</div></div></div><div class="row"><div class="cell off" title="2027-10-4 初五"><div class="top"><div class="d">4</div><i class="badge b-offday">休</i></div><div class="lunar">初五</div></div><div class="cell off" title="2027-10-5 初六"><div class="top"><div class="d">5</div><i class="badge b-offday">休</i></div><div class="lunar">初六</div></div><div class="cell off" title="2027-10-6 初七"><div class="top"><div class="d">6</div><i class="badge b-offday">休</i></div><div class="lunar">初七</div></div><div class="cell off" title="2027-10-7 初八"><div class="top"><div class="d">7</div><i class="badge b-offday">休</i></div><div class="lunar">初八</div></div><div class="cell" title="2027-10-8 初九"><div class="top"><div class="d">8</div></div><div class="lunar">初九</div></div><div class="cell we shift" title="2027-10-9 初十"><div class="top"><div class="d">9</div><i class="badge b-shiftday">班</i></div><div class="lunar">初十</div></div><div class="cell we" title="2027-10-10 十一"><div class="top"><div class="d">10</div></div><div class="lunar">十一</div></div></div><div class="row"><div class="cell" title="2027-10-11 十二"><div class="top"><div class="d">11</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-10-12 十三"><div class="top"><div class="d">12</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-10-13 十四"><div class="top"><div class="d">13</div></div><div class="lunar">十四</div></div><div class="cell" title="2027-10-14 十五"><div class="top"><div class="d">14</div></div><div class="lunar">十五</div></div><div class="cell" title="2027-10-15 十六"><div class="top"><div class="d">15</div></div><div class="lunar">十六</div></div><div class="cell we" title="2027-10-16 十七"><div class="top"><div class="d">16</div></div><div class="lunar">十七</div></div><div class="cell we" title="2027-10-17 十八"><div class="top"><div class="d">17</div></div><div class="lunar">十八</div></div></div><div class="row"><div class="cell" title="2027-10-18 十九"><div class="top"><div class="d">18</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-10-19 二十"><div class="top"><div class="d">19</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-10-20 廿一"><div class="top"><div class="d">20</div></div><div class="lunar">廿一</div></div><div class="cell" title="2027-10-21 廿二"><div class="top"><div class="d">21</div></div><div class="lunar">廿二</div></div><div class="cell" title="2027-10-22 廿三"><div class="top"><div class="d">22</div></div><div class="lunar">廿三</div></div><div class="cell we" title="2027-10-23 廿四"><div class="top"><div class="d">23</div></div><div class="lunar">廿四</div></div><div class="cell we" title="2027-10-24 廿五"><div class="top"><div class="d">24</div></div><div class="lunar">廿五</div></div></div><div class="row"><div class="cell" title="2027-10-25 廿六"><div class="top"><div class="d">25</div></div><div class="lunar">廿六</div></div><div class="cell" title="2027-10-26 廿七"><div class="top"><div class="d">26</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-10-27 廿八"><div class="top"><div class="d">27</div></div><div class="lunar">廿八</div></div><div class="cell" title="2027-10-28 廿九"><div class="top"><div class="d">28</div></div><div class="lunar">廿九</div></div><div class="cell" title="2027-10-29 十月"><div class="top"><div class="d">29</div></div><div class="lunar">十月</div></div><div class="cell we" title="2027-10-30 初二"><div class="top"><div class="d">30</div></div><div class="lunar">初二</div></div><div class="cell we" title="2027-10-31 初三"><div class="top"><div class="d">31</div></div><div class="lunar">初三</div></div></div></div></section><section class="month"><div class="month-head"><h2>11 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell" title="2027-11-1 初四"><div class="top"><div class="d">1</div></div><div class="lunar">初四</div></div><div class="cell" title="2027-11-2 初五"><div class="top"><div class="d">2</div></div><div class="lunar">初五</div></div><div class="cell" title="2027-11-3 初六"><div class="top"><div class="d">3</div></div><div class="lunar">初六</div></div><div class="cell" title="2027-11-4 初七"><div class="top"><div class="d">4</div></div><div class="lunar">初七</div></div><div class="cell" title="2027-11-5 初八"><div class="top"><div class="d">5</div></div><div class="lunar">初八</div></div><div class="cell we" title="2027-11-6 初九"><div class="top"><div class="d">6</div></div><div class="lunar">初九</div></div><div class="cell we" title="2027-11-7 初十"><div class="top"><div class="d">7</div></div><div class="lunar">初十</div></div></div><div class="row"><div class="cell" title="2027-11-8 十一"><div class="top"><div class="d">8</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-11-9 十二"><div class="top"><div class="d">9</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-11-10 十三"><div class="top"><div class="d">10</div></div><div class="lunar">十三</div></div><div class="cell" title="2027-11-11 十四"><div class="top"><div class="d">11</div></div><div class="lunar">十四</div></div><div class="cell" title="2027-11-12 十五"><div class="top"><div class="d">12</div></div><div class="lunar">十五</div></div><div class="cell we" title="2027-11-13 十六"><div class="top"><div class="d">13</div></div><div class="lunar">十六</div></div><div class="cell we" title="2027-11-14 十七"><div class="top"><div class="d">14</div></div><div class="lunar">十七</div></div></div><div class="row"><div class="cell" title="2027-11-15 十八"><div class="top"><div class="d">15</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-11-16 十九"><div class="top"><div class="d">16</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-11-17 二十"><div class="top"><div class="d">17</div></div><div class="lunar">二十</div></div><div class="cell" title="2027-11-18 廿一"><div class="top"><div class="d">18</div></div><div class="lunar">廿一</div></div><div class="cell" title="2027-11-19 廿二"><div class="top"><div class="d">19</div></div><div class="lunar">廿二</div></div><div class="cell we" title="2027-11-20 廿三"><div class="top"><div class="d">20</div></div><div class="lunar">廿三</div></div><div class="cell we" title="2027-11-21 廿四"><div class="top"><div class="d">21</div></div><div class="lunar">廿四</div></div></div><div class="row"><div class="cell" title="2027-11-22 廿五"><div class="top"><div class="d">22</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-11-23 廿六"><div class="top"><div class="d">23</div></div><div class="lunar">廿六</div></div><div class="cell" title="2027-11-24 廿七"><div class="top"><div class="d">24</div></div><div class="lunar">廿七</div></div><div class="cell" title="2027-11-25 廿八"><div class="top"><div class="d">25</div></div><div class="lunar">廿八</div></div><div class="cell" title="2027-11-26 廿九"><div class="top"><div class="d">26</div></div><div class="lunar">廿九</div></div><div class="cell we" title="2027-11-27 三十"><div class="top"><div class="d">27</div></div><div class="lunar">三十</div></div><div class="cell we" title="2027-11-28 十一月"><div class="top"><div class="d">28</div></div><div class="lunar">十一月</div></div></div><div class="row"><div class="cell" title="2027-11-29 初二"><div class="top"><div class="d">29</div></div><div class="lunar">初二</div></div><div class="cell" title="2027-11-30 初三"><div class="top"><div class="d">30</div></div><div class="lunar">初三</div></div></div></div></section><section class="month"><div class="month-head"><h2>12 月</h2><span class="tag">2027 年</span></div><div class="week-head"><span class="">一</span><span class="">二</span><span class="">三</span><span class="">四</span><span class="">五</span><span class="we">六</span><span class="we">日</span></div><div class="grid"><div class="row"><div class="cell blank"></div><div class="cell blank"></div><div class="cell" title="2027-12-1 初四"><div class="top"><div class="d">1</div></div><div class="lunar">初四</div></div><div class="cell" title="2027-12-2 初五"><div class="top"><div class="d">2</div></div><div class="lunar">初五</div></div><div class="cell" title="2027-12-3 初六"><div class="top"><div class="d">3</div></div><div class="lunar">初六</div></div><div class="cell we" title="2027-12-4 初七"><div class="top"><div class="d">4</div></div><div class="lunar">初七</div></div><div class="cell we" title="2027-12-5 初八"><div class="top"><div class="d">5</div></div><div class="lunar">初八</div></div></div><div class="row"><div class="cell" title="2027-12-6 初九"><div class="top"><div class="d">6</div></div><div class="lunar">初九</div></div><div class="cell" title="2027-12-7 初十"><div class="top"><div class="d">7</div></div><div class="lunar">初十</div></div><div class="cell" title="2027-12-8 十一"><div class="top"><div class="d">8</div></div><div class="lunar">十一</div></div><div class="cell" title="2027-12-9 十二"><div class="top"><div class="d">9</div></div><div class="lunar">十二</div></div><div class="cell" title="2027-12-10 十三"><div class="top"><div class="d">10</div></div><div class="lunar">十三</div></div><div class="cell we" title="2027-12-11 十四"><div class="top"><div class="d">11</div></div><div class="lunar">十四</div></div><div class="cell we" title="2027-12-12 十五"><div class="top"><div class="d">12</div></div><div class="lunar">十五</div></div></div><div class="row"><div class="cell" title="2027-12-13 十六"><div class="top"><div class="d">13</div></div><div class="lunar">十六</div></div><div class="cell" title="2027-12-14 十七"><div class="top"><div class="d">14</div></div><div class="lunar">十七</div></div><div class="cell" title="2027-12-15 十八"><div class="top"><div class="d">15</div></div><div class="lunar">十八</div></div><div class="cell" title="2027-12-16 十九"><div class="top"><div class="d">16</div></div><div class="lunar">十九</div></div><div class="cell" title="2027-12-17 二十"><div class="top"><div class="d">17</div></div><div class="lunar">二十</div></div><div class="cell we" title="2027-12-18 廿一"><div class="top"><div class="d">18</div></div><div class="lunar">廿一</div></div><div class="cell we" title="2027-12-19 廿二"><div class="top"><div class="d">19</div></div><div class="lunar">廿二</div></div></div><div class="row"><div class="cell" title="2027-12-20 廿三"><div class="top"><div class="d">20</div></div><div class="lunar">廿三</div></div><div class="cell" title="2027-12-21 廿四"><div class="top"><div class="d">21</div></div><div class="lunar">廿四</div></div><div class="cell" title="2027-12-22 廿五"><div class="top"><div class="d">22</div></div><div class="lunar">廿五</div></div><div class="cell" title="2027-12-23 廿六"><div class="top"><div class="d">23</div></div><div class="lunar">廿六</div></div><div class="cell" title="2027-12-24 廿七"><div class="top"><div class="d">24</div></div><div class="lunar">廿七</div></div><div class="cell we" title="2027-12-25 廿八"><div class="top"><div class="d">25</div></div><div class="lunar">廿八</div></div><div class="cell we" title="2027-12-26 廿九"><div class="top"><div class="d">26</div></div><div class="lunar">廿九</div></div></div><div class="row"><div class="cell" title="2027-12-27 三十"><div class="top"><div class="d">27</div></div><div class="lunar">三十</div></div><div class="cell" title="2027-12-28 十二月"><div class="top"><div class="d">28</div></div><div class="lunar">十二月</div></div><div class="cell" title="2027-12-29 初二"><div class="top"><div class="d">29</div></div><div class="lunar">初二</div></div><div class="cell" title="2027-12-30 初三"><div class="top"><div class="d">30</div></div><div class="lunar">初三</div></div><div class="cell" title="2027-12-31 初四"><div class="top"><div class="d">31</div></div><div class="lunar">初四</div></div></div></div></section></div>
+    <!--CAL:END--></main>
+</div>
+
+<script>
+/* ================= 农历核心（1900–2100 标准寿星表） ================= */
+var LUNAR_INFO = [
+0x04bd8,0x04ae0,0x0a570,0x054d5,0x0d260,0x0d950,0x16554,0x056a0,0x09ad0,0x055d2,
+0x04ae0,0x0a5b6,0x0a4d0,0x0d250,0x1d255,0x0b540,0x0d6a0,0x0ada2,0x095b0,0x14977,
+0x04970,0x0a4b0,0x0b4b5,0x06a50,0x06d40,0x1ab54,0x02b60,0x09570,0x052f2,0x04970,
+0x06566,0x0d4a0,0x0ea50,0x06e95,0x05ad0,0x02b60,0x186e3,0x092e0,0x1c8d7,0x0c950,
+0x0d4a0,0x1d8a6,0x0b550,0x056a0,0x1a5b4,0x025d0,0x092d0,0x0d2b2,0x0a950,0x0b557,
+0x06ca0,0x0b550,0x15355,0x04da0,0x0a5b0,0x14573,0x052b0,0x0a9a8,0x0e950,0x06aa0,
+0x0aea6,0x0ab50,0x04b60,0x0aae4,0x0a570,0x05260,0x0f263,0x0d950,0x05b57,0x056a0,
+0x096d0,0x04dd5,0x04ad0,0x0a4d0,0x0d4d4,0x0d250,0x0d558,0x0b540,0x0b6a0,0x195a6,
+0x095b0,0x049b0,0x0a974,0x0a4b0,0x0b27a,0x06a50,0x06d40,0x0af46,0x0ab60,0x09570,
+0x04af5,0x04970,0x064b0,0x074a3,0x0ea50,0x06b58,0x05ac0,0x0ab60,0x096d5,0x092e0,
+0x0c960,0x0d954,0x0d4a0,0x0da50,0x07552,0x056a0,0x0abb7,0x025d0,0x092d0,0x0cab5,
+0x0a950,0x0b4a0,0x0baa4,0x0ad50,0x055d9,0x04ba0,0x0a5b0,0x15176,0x052b0,0x0a930,
+0x07954,0x06aa0,0x0ad50,0x05b52,0x04b60,0x0a6e6,0x0a4e0,0x0d260,0x0ea65,0x0d530,
+0x05aa0,0x076a3,0x096d0,0x04afb,0x04ad0,0x0a4d0,0x1d0b6,0x0d250,0x0d520,0x0dd45,
+0x0b5a0,0x056d0,0x055b2,0x049b0,0x0a577,0x0a4b0,0x0aa50,0x1b255,0x06d20,0x0ada0,
+0x14b63,0x09370,0x049f8,0x04970,0x064b0,0x168a6,0x0ea50,0x06b20,0x1a6c4,0x0aae0,
+0x0a2e0,0x0d2e3,0x0c960,0x0d557,0x0d4a0,0x0da50,0x05d55,0x056a0,0x0a6d0,0x055d4,
+0x052d0,0x0a9b8,0x0a950,0x0b4a0,0x0b6a6,0x0ad50,0x055a0,0x0aba4,0x0a5b0,0x052b0,
+0x0b273,0x06930,0x07337,0x06aa0,0x0ad50,0x14b55,0x04b60,0x0a570,0x054e4,0x0d160,
+0x0e968,0x0d520,0x0daa0,0x16aa6,0x056d0,0x04ae0,0x0a9d4,0x0a2d0,0x0d150,0x0f252,
+0x0d520];
+
+function leapMonth(y){ return LUNAR_INFO[y - 1900] & 0xf; }
+function leapDays(y){ return leapMonth(y) ? ((LUNAR_INFO[y - 1900] & 0x10000) ? 30 : 29) : 0; }
+function monthDays(y, m){ return (LUNAR_INFO[y - 1900] & (0x10000 >> m)) ? 30 : 29; }
+function yearDays(y){ var s = 0, i; for (i = 1; i <= 12; i++) s += monthDays(y, i); return s + leapDays(y); }
+
+/* 公历 -> 农历 */
+function toLunar(y, m, d){
+  var offset = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1900, 0, 31)) / 86400000);
+  var i = 1900, temp = 0;
+  for (; i < 2101 && offset > 0; i++){ temp = yearDays(i); offset -= temp; }
+  if (offset < 0){ offset += temp; i--; }
+  var year = i, leap = leapMonth(year), isLeap = false;
+  for (i = 1; i < 13 && offset > 0; i++){
+    if (leap > 0 && i === leap + 1 && !isLeap){ --i; isLeap = true; temp = leapDays(year); }
+    else { temp = monthDays(year, i); }
+    if (isLeap && i === leap + 1) isLeap = false;
+    offset -= temp;
+  }
+  if (offset === 0 && leap > 0 && i === leap + 1){ if (isLeap) isLeap = false; else { isLeap = true; --i; } }
+  if (offset < 0){ offset += temp; --i; }
+  return { year: year, month: i, day: offset + 1, isLeap: isLeap };
+}
+
+var CN = '〇一二三四五六七八九十';
+var MONTH_NAME = {1:'正月',2:'二月',3:'三月',4:'四月',5:'五月',6:'六月',7:'七月',8:'八月',9:'九月',10:'十月',11:'十一月',12:'十二月'};
+function dayName(d){
+  if (d === 10) return '初十';
+  if (d === 20) return '二十';
+  if (d === 30) return '三十';
+  var pre = '初十廿卅'[Math.floor(d / 10)];
+  if (d < 10)  return pre + CN[d % 10];
+  if (d < 20) return '十' + CN[d % 10];
+  return pre + CN[d % 10];
+}
+
+/* ================= 节日 / 放假数据 ================= */
+/* 只显示放假的节日（不放假的节日一律不显示） */
+/* 公历节日（固定日期） */
+var SOLAR_FEST = {
+  '1-1':'元旦','4-5':'清明节','5-1':'劳动节','10-1':'国庆节'
+};
+/* 传统节日（农历） */
+var LUNAR_FEST = {
+  '1-1':'春节','5-5':'端午节','8-15':'中秋节'
+};
+/* ================= 2027 放假安排（国办发明电〔2026〕10 号） ================= */
+/* 法定节假日（含被调休覆盖的周末法定日） */
+var OFFICIAL = [['1-1','1-1'],['2-5','2-8'],['4-5','4-5'],['5-1','5-2'],['6-9','6-9'],['9-15','9-15'],['10-1','10-3']];
+/* 调休连休日 */
+var EXTRA = [['1-2','1-3'],['2-9','2-13'],['4-3','4-4'],['5-3','5-5'],['10-4','10-7']];
+/* 调休上班日（原为周末，需上班） */
+var WORK = ['1-31','2-14','5-8','9-26','10-9'];
+
+/* ================= 工具 ================= */
+/* 月份序列：先 2026 年 11—12 月，再 2027 年 1—12 月 */
+var MONTH_SEQ = [[2026,11],[2026,12],[2027,1],[2027,2],[2027,3],[2027,4],[2027,5],[2027,6],
+                 [2027,7],[2027,8],[2027,9],[2027,10],[2027,11],[2027,12]];
+function key(m, d){ return m + '-' + d; }
+function md2num(s){ var a = s.split('-'); return Number(a[0]) * 100 + Number(a[1]); }
+function inRanges(md, ranges){
+  for (var i = 0; i < ranges.length; i++){
+    if (md >= md2num(ranges[i][0]) && md <= md2num(ranges[i][1])) return true;
+  }
+  return false;
+}
+var WEEK_CN = ['一','二','三','四','五','六','日'];
+
+/* ================= 今天 ================= */
+/* 运行时的本地日期；早于今天的格子不可点选 */
+var NOW = new Date();
+var TODAY_NUM = NOW.getFullYear() * 10000 + (NOW.getMonth() + 1) * 100 + NOW.getDate();
+function dateNum(y, m, d){ return y * 10000 + m * 100 + d; }
+function isPastDate(y, m, d){ return dateNum(y, m, d) < TODAY_NUM; }
+
+/* 已选中的工作日（Y-M-D），与剩余天数一起存本地 */
+var selected = {};
+
+/* ================= 生成日历 HTML ================= */
+function buildHTML(){
+  var html = '';
+  var curYear = null;
+  for (var mi = 0; mi < MONTH_SEQ.length; mi++){
+    var Y = MONTH_SEQ[mi][0], m = MONTH_SEQ[mi][1];
+    if (Y !== curYear){                       // 年份变化 → 另起一组，不同年份不在同一行
+      if (curYear !== null) html += '</div>';
+      html += '<div class="yr-group">';
+      curYear = Y;
+    }
+    var days = new Date(Date.UTC(Y, m, 0)).getUTCDate();
+    var firstDow = (new Date(Date.UTC(Y, m - 1, 1)).getUTCDay() + 6) % 7;  // 周一 = 0
+    var i, d;
+
+    html += '<section class="month"><div class="month-head"><h2>' + m + ' 月</h2><span class="tag">' + Y + ' 年</span></div>' +
+            '<div class="week-head">';
+    for (i = 0; i < 7; i++) html += '<span class="' + (i >= 5 ? 'we' : '') + '">' + WEEK_CN[i] + '</span>';
+    html += '</div><div class="grid">';
+
+    /* 先攒齐这一月的格子，再按每 7 天一行切开（最后一行不满 7 天时保持 1/7 宽，不拉伸） */
+    var cells = [];
+    for (i = 0; i < firstDow; i++) cells.push('<div class="cell blank"></div>');
+
+    for (d = 1; d <= days; d++){
+      var md = m * 100 + d;
+      var dow = (new Date(Date.UTC(Y, m - 1, d)).getUTCDay() + 6) % 7;   // 0=周一
+      var lunar = toLunar(Y, m, d);
+      var k = key(m, d);
+      var dk = Y + '-' + m + '-' + d;
+      var is2027 = Y === 2027;   // 放假安排与公历节日仅适用 2027 年
+
+      /* 节假日状态 */
+      var isOfficial = is2027 && inRanges(md, OFFICIAL);
+      var isExtra   = is2027 && inRanges(md, EXTRA);
+      var isWork    = is2027 && (WORK.indexOf(k) >= 0);
+
+      /* 节日：传统节日 > 公历节日 */
+      var fest = null;
+      var lunarK = lunar.month + '-' + lunar.day;
+      var isChuxi = !lunar.isLeap && lunar.month === 12 && lunar.day === monthDays(lunar.year, 12);
+      if (!lunar.isLeap && LUNAR_FEST[lunarK]) fest = LUNAR_FEST[lunarK];
+      if (isChuxi) fest = '除夕';
+      if (!fest && is2027 && SOLAR_FEST[k]) fest = SOLAR_FEST[k];
+
+      /* 农历显示：月首日显示月名，其余显示日名 */
+      var lunarText = (!lunar.isLeap && lunar.day === 1)
+        ? (lunar.isLeap ? '闰' : '') + MONTH_NAME[lunar.month]
+        : dayName(lunar.day);
+
+      /* 背景色规则：周一至周五=灰，周六周日=黄（调休上班不改变底色）；已选=蓝 */
+      var cls = ['cell'];
+      if (dow >= 5) cls.push('we');
+      if (isOfficial || isExtra) cls.push('off');
+      if (isWork) cls.push('shift');
+      /* 今天之前的日期不可点选；今天单独标记 */
+      var dnum = dateNum(Y, m, d);
+      if (dnum < TODAY_NUM) cls.push('past');
+      else if (dnum === TODAY_NUM) cls.push('today');
+      /* 可点选的工作日：今天及以后、周一至周五非假日，以及调休上班日 */
+      var isClickable = dnum >= TODAY_NUM && (isWork || (dow < 5 && !isOfficial && !isExtra));
+      if (isClickable && selected[dk]) cls.push('sel');
+
+      var badge = '';
+      if (isOfficial || isExtra) badge = '<i class="badge b-offday">休</i>';
+      else if (isWork) badge = '<i class="badge b-shiftday">班</i>';
+
+      cells.push('<div class="' + cls.join(' ') + '" title="' + dk + ' ' + lunarText +
+              (fest ? ' ' + fest : '') + '">' +
+              '<div class="top"><div class="d">' + d + '</div>' + badge + '</div>' +
+              '<div class="lunar">' + lunarText + '</div>' +
+              (fest ? '<div class="fest f">' + fest + '</div>' : '') +
+              '</div>');
+    }
+
+    for (i = 0; i < cells.length; i += 7){
+      html += '<div class="row">' + cells.slice(i, i + 7).join('') + '</div>';
+    }
+    html += '</div></section>';
+  }
+  if (curYear !== null) html += '</div>';
+  return html;
+}
+
+/* ================= 本地存储与交互 ================= */
+function lsGet(k, d){ try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+function lsSet(k, v){ try { localStorage.setItem(k, v); } catch (e) {} }
+function hasClass(el, c){ return (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; }
+function addClass(el, c){ if (!hasClass(el, c)) el.className = el.className ? el.className + ' ' + c : c; }
+function removeClass(el, c){ el.className = (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
+function selectedKeys(){ var a = [], k; for (k in selected) if (selected.hasOwnProperty(k)) a.push(k); return a; }
+
+var leaveInput = document.getElementById('leaveDays');
+leaveInput.value = lsGet('leaveDays', leaveInput.value);
+leaveInput.addEventListener('input', function(){ lsSet('leaveDays', leaveInput.value); });
+
+(function(){
+  var arr;
+  try { arr = JSON.parse(lsGet('leaveSel', '[]')); } catch (e) { arr = []; }
+  if (!arr || !arr.length) return;
+  for (var i = 0; i < arr.length; i++) selected[arr[i]] = 1;
+})();
+
+/* 已经过去的不再可选：清掉这些已选日期，并把占用的天数还给「剩余」 */
+(function(){
+  var freed = 0, k, p;
+  for (k in selected){
+    if (!selected.hasOwnProperty(k)) continue;
+    p = k.split('-');
+    if (isPastDate(Number(p[0]), Number(p[1]), Number(p[2]))) { delete selected[k]; freed++; }
+  }
+  if (!freed) return;
+  leaveInput.value = (Number(leaveInput.value) || 0) + freed;
+  lsSet('leaveSel', JSON.stringify(selectedKeys()));
+  lsSet('leaveDays', leaveInput.value);
+})();
+
+/* 渲染日历：脚本可用时刷新一次（与文件里的静态日历一致）；脚本被禁用时保留静态日历 */
+var yearEl = document.getElementById('year');
+yearEl.innerHTML = buildHTML();
+
+/* 点击工作日（含调休上班日）：选中（占用一天年假）/ 取消选中（退回一天） */
+yearEl.addEventListener('click', function(e){
+  /* 长按后紧跟着的这一下 click 不算数：长按只查看，不改变选中状态 */
+  if (lpFired) { lpFired = false; if (lpResetTimer) clearTimeout(lpResetTimer); return; }
+  var cell = e.target;
+  while (cell && cell !== document.body && !(cell.className && hasClass(cell, 'cell'))) cell = cell.parentNode;
+  if (!cell || cell === document.body || !cell.title) return;
+  var cl = cell.className;
+  if (hasClass(cell, 'past')) return;                            // 今天之前的日期不可点
+  if (hasClass(cell, 'off')) return;                            // 放假不可点
+  if (hasClass(cell, 'we') && !hasClass(cell, 'shift')) return; // 周末不可点（调休上班除外）
+
+  var dk = cell.title.split(' ')[0];
+  var rest = Math.max(0, Number(leaveInput.value) || 0);
+  if (selected[dk]) {
+    delete selected[dk];
+    removeClass(cell, 'sel');
+    leaveInput.value = rest + 1;
+  } else {
+    if (rest <= 0) return;          // 剩余为 0 不再可选，须先取消某个已选
+    selected[dk] = 1;
+    addClass(cell, 'sel');
+    leaveInput.value = rest - 1;
+  }
+  lsSet('leaveSel', JSON.stringify(selectedKeys()));
+  lsSet('leaveDays', leaveInput.value);
+});
+
+/* ---------- 长按查看「距今 xx 天」（只查看，不占用年假、不改选中） ---------- */
+var sinceEl = document.getElementById('sinceInfo');
+var LP_MS = 500;      /* 按住多久算长按 */
+var LP_MOVE = 10;     /* 移动超过多少像素视为滚动，取消长按 */
+var lpTimer = null, lpXY = null, lpFired = false, lpResetTimer = null, sinceTimer = null, lastTouch = 0;
+
+function cellFrom(node){
+  while (node && node !== document.body && !(node.className && hasClass(node, 'cell'))) node = node.parentNode;
+  if (!node || node === document.body || !node.title) return null;
+  return node;
+}
+/* 目标日期距今天多少天（按本地日历天算，取整避免时区/夏令时误差） */
+function daysFromToday(y, m, d){
+  var t = new Date(y, m - 1, d);
+  var now = new Date();
+  var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((t.getTime() - today.getTime()) / 86400000);
+}
+function showSince(cell){
+  var p = cell.title.split(' ')[0].split('-');   /* title 里的日期不补零：2027-2-6 */
+  var y = Number(p[0]), m = Number(p[1]), d = Number(p[2]);
+  var n = daysFromToday(y, m, d);
+  var txt = n === 0 ? '就是今天' : (n > 0 ? '距今 ' + n + ' 天' : '已过 ' + (-n) + ' 天');
+  sinceEl.textContent = y + '-' + m + '-' + d + ' ' + txt;
+  sinceEl.className = 'since on';
+  if (sinceTimer) clearTimeout(sinceTimer);
+  sinceTimer = setTimeout(function(){ sinceEl.className = 'since'; sinceEl.textContent = ''; }, 3000);
+}
+function lpStart(e){
+  if (e.type === 'touchstart') lastTouch = Date.now();
+  else if (Date.now() - lastTouch < 800) return;   /* 触摸后的模拟鼠标事件，忽略 */
+  var cell = cellFrom(e.target);
+  if (!cell) return;
+  var pt = (e.touches && e.touches.length) ? e.touches[0] : e;
+  lpXY = { x: pt.clientX, y: pt.clientY };
+  lpCancel();
+  lpTimer = setTimeout(function(){
+    lpTimer = null;
+    lpFired = true;                                  /* 接下来的 click 不算点击 */
+    if (lpResetTimer) clearTimeout(lpResetTimer);
+    lpResetTimer = setTimeout(function(){ lpFired = false; }, 1000);
+    showSince(cell);
+  }, LP_MS);
+}
+function lpMove(e){
+  if (!lpTimer) return;
+  var pt = (e.touches && e.touches.length) ? e.touches[0] : e;
+  if (Math.abs(pt.clientX - lpXY.x) > LP_MOVE || Math.abs(pt.clientY - lpXY.y) > LP_MOVE) lpCancel();
+}
+function lpCancel(){ if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } }
+
+yearEl.addEventListener('touchstart', lpStart, { passive: true });
+yearEl.addEventListener('touchmove', lpMove, { passive: true });
+yearEl.addEventListener('touchend', lpCancel, false);
+yearEl.addEventListener('touchcancel', lpCancel, false);
+yearEl.addEventListener('mousedown', lpStart, false);
+yearEl.addEventListener('mousemove', lpMove, false);
+yearEl.addEventListener('mouseup', lpCancel, false);
+yearEl.addEventListener('mouseleave', lpCancel, false);
+/* 长按不要弹出系统右键菜单 */
+yearEl.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+/* 重置：剩余天数恢复默认，清空已选中的日期 */
+(function(){
+  var row = document.querySelector('.leave');
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'reset';
+  btn.innerHTML = '重置';
+  btn.addEventListener('click', function(){
+    leaveInput.value = leaveInput.getAttribute('value') || '9';
+    for (var k in selected) if (selected.hasOwnProperty(k)) delete selected[k];
+    var cells = document.querySelectorAll('.cell.sel');
+    for (var i = 0; i < cells.length; i++) removeClass(cells[i], 'sel');
+    lsSet('leaveSel', '[]');
+    lsSet('leaveDays', leaveInput.value);
+  });
+  row.insertBefore(btn, row.querySelector('label'));
+})();
+</script>
+</body>
+</html>
