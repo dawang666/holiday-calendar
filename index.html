@@ -36,9 +36,10 @@
   /* 剩余（可编辑） */
   .leave{display:flex;align-items:center;justify-content:flex-end;font-size:13.5px;color:#444}
   .leave label{margin-right:8px}
-  /* 长按日期后显示的「距今 xx 天」 */
+  /* 长按日期后显示的「距今 xx 天」；默认显示操作提示 */
   .since{margin-right:auto;font-size:13.5px;font-weight:600;color:#1d4ed8;white-space:nowrap;opacity:0;transition:opacity .15s}
   .since.on{opacity:1}
+  .since.hint{color:var(--muted);font-weight:400}
   .leave input{
     width:54px;padding:3px 6px;font:inherit;font-size:13px;text-align:center;
     border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);
@@ -163,7 +164,7 @@
 
   <div class="page-head">
     <div class="leave">
-      <span class="since" id="sinceInfo"></span>
+      <span class="since on hint" id="sinceInfo">单击选择，长按计算</span>
       <label for="leaveDays">剩余</label>
       <input id="leaveDays" type="number" min="0" step="1" value="9">
       <span>天</span>
@@ -429,6 +430,7 @@ yearEl.addEventListener('click', function(e){
 
 /* ---------- 长按查看「距今 xx 天」（只查看，不占用年假、不改选中） ---------- */
 var sinceEl = document.getElementById('sinceInfo');
+var HINT = '单击选择，长按计算';   /* 顶部常驻操作提示；长按出结果时被顶替，结果消失后回来 */
 var LP_MS = 500;      /* 按住多久算长按 */
 var LP_MOVE = 10;     /* 移动超过多少像素视为滚动，取消长按 */
 var lpTimer = null, lpXY = null, lpFired = false, lpResetTimer = null, sinceTimer = null, lastTouch = 0;
@@ -453,7 +455,10 @@ function showSince(cell){
   sinceEl.textContent = y + '-' + m + '-' + d + ' ' + txt;
   sinceEl.className = 'since on';
   if (sinceTimer) clearTimeout(sinceTimer);
-  sinceTimer = setTimeout(function(){ sinceEl.className = 'since'; sinceEl.textContent = ''; }, 3000);
+  sinceTimer = setTimeout(function(){
+    sinceEl.textContent = HINT;
+    sinceEl.className = 'since on hint';
+  }, 3000);
 }
 function lpStart(e){
   if (e.type === 'touchstart') lastTouch = Date.now();
